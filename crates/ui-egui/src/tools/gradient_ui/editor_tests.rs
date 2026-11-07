@@ -7,6 +7,11 @@ use egui_kittest::{
 };
 
 fn editor(layer: bool) -> (Harness<'static, PhotocraftApp>, Sink) {
+    editor_stepping(layer, None)
+}
+
+/// [`editor`] with the harness's frame time (`None`: its default), for double-click timing.
+fn editor_stepping(layer: bool, step_dt: Option<f32>) -> (Harness<'static, PhotocraftApp>, Sink) {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({"width": 200, "height": 120})).unwrap();
     let mut params = json!({"stops": [[0, "#ff0000"], [0.5, "#00ff00"], [1, "#0000ff"]], "transparency": [[0, 25], [0.5, 60], [1, 100]]});
@@ -19,7 +24,11 @@ fn editor(layer: bool) -> (Harness<'static, PhotocraftApp>, Sink) {
         app.run("gradient.presets.select", params).unwrap();
         Sink::Preset
     };
-    let mut h = Harness::builder().with_size(vec2(1000.0, 900.0)).build_ui_state(|ui, app: &mut PhotocraftApp| editor_window(app, ui.ctx()), app);
+    let mut builder = Harness::builder().with_size(vec2(1000.0, 900.0));
+    if let Some(dt) = step_dt {
+        builder = builder.with_step_dt(dt);
+    }
+    let mut h = builder.build_ui_state(|ui, app: &mut PhotocraftApp| editor_window(app, ui.ctx()), app);
     PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::ProMedium);
     h.run_steps(2);
     h.state_mut().ui.panels.gradient_editor = true;
@@ -70,6 +79,29 @@ fn top_opacity_and_bottom_color_select_their_own_fields_in_both_editor_modes() {
         assert!(h.get_all_by_label("Color").any(|n| n.accesskit_node().role() == egui::accesskit::Role::Button));
         assert_eq!(sink.fill(h.state()).unwrap(), before, "selecting stops never edits the gradient");
     }
+}
+
+/// A double-click on the bar itself adds one colour stop and selects it: the second click must
+/// not add a twin at the same spot (recolouring one twin leaves a hard cut in the gradient).
+#[test]
+fn double_click_on_the_bar_adds_one_stop() {
+    let (mut h, sink) = editor_stepping(true, Some(1.0 / 60.0));
+    let rect = h.get_by_label("Gradient stops").rect();
+    // The lower half of the coloured bar (it spans 16..40 px below the strip's top), not a marker.
+    let pos = pos2(rect.left() + 8.0 + 0.25 * (rect.width() - 16.0), rect.top() + 34.0);
+    h.event(egui::Event::PointerMoved(pos));
+    h.run_steps(1);
+    for _ in 0..2 {
+        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+    let Fill::Gradient { stops, .. } = sink.fill(h.state()).unwrap() else { panic!() };
+    assert_eq!(stops.len(), 4, "one new stop, not a twin: {stops:?}");
+    let key = strip_key(h.state(), sink).with("selection");
+    assert_eq!(h.ctx.data(|d| d.get_temp::<Marker>(key)), Some(Marker::Color(1)), "the new stop is selected");
 }
 
 #[test]

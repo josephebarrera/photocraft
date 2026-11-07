@@ -1015,12 +1015,27 @@ fn stop_strip(ui: &mut egui::Ui, key: egui::Id, f: &Fill, midpoints: bool, pendi
         ui.data_mut(|d| d.remove::<Marker>(key));
         return preview.or_else(|| pending.cloned()).map(StopAction::Commit);
     }
+    // A double-click on the bar itself (no marker under it): its first click already added a stop
+    // there, so the second one picks that stop instead of adding a twin at the same spot.
+    let added_by_first_click = |pos: Pos2| -> Option<Marker> {
+        if pos.y < bar.top() || pos.y > bar.bottom() {
+            return None;
+        }
+        if pos.y < bar.center().y {
+            ops.iter().position(|(l, _)| (x_of(*l) - pos.x).abs() <= 6.0).map(Marker::Opacity)
+        } else {
+            sorted.iter().position(|(l, _)| (x_of(*l) - pos.x).abs() <= 6.0).map(Marker::Color)
+        }
+    };
     if resp.double_clicked()
         && let Some(pos) = resp.interact_pointer_pos()
-        && let Some(Marker::Color(i)) = hit(pos)
+        && let Some(m) = hit(pos).or_else(|| added_by_first_click(pos))
     {
-        ui.data_mut(|d| d.insert_temp(selection_key, Marker::Color(i)));
-        return Some(StopAction::Color(i));
+        ui.data_mut(|d| d.insert_temp(selection_key, m));
+        return match m {
+            Marker::Color(i) => Some(StopAction::Color(i)),
+            _ => None,
+        };
     }
     if resp.clicked()
         && let Some(pos) = resp.interact_pointer_pos()
