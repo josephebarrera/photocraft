@@ -130,6 +130,62 @@ fn the_outline_belongs_to_the_layer_auto_select_picked() {
     assert_eq!(st.doc.layer(a).unwrap().surface().unwrap().content_bounds(), A.translate(5, 0));
 }
 
+/// The corner radius widgets the last frame drew (`corner_radius::draw`: white circles of radius 5).
+fn corner_widgets(h: &Harness<'_, PhotocraftApp>) -> Vec<Pos2> {
+    h.output()
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Circle(s) if s.radius == 5.0 && s.fill == egui::Color32::WHITE => Some(s.center),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The leftmost point of the closed path outlines the last frame drew (a shape's outline).
+fn outline_left(h: &Harness<'_, PhotocraftApp>) -> Option<f32> {
+    h.output()
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Path(p) if p.closed => p.points.iter().map(|q| q.x).reduce(f32::min),
+            _ => None,
+        })
+        .reduce(f32::min)
+}
+
+/// A live shape's outline and its corner radius widgets (Show Transform Controls) move with its
+/// pixels during a Move drag, as Layer Edges does, instead of staying where the shape was.
+#[test]
+fn a_live_shapes_outline_and_corner_widgets_move_with_a_drag() {
+    let (mut app, _, _) = app();
+    app.run("shape.create", json!({"kind": "roundedRect", "rect": [4, 30, 24, 16], "radii": 4})).unwrap();
+    let shape = app.session.active().unwrap().active_layer;
+    app.ui.view.show.layer_edges = false;
+    app.ui.tool_options.move_show_transform = true;
+    let mut h = harness(app);
+    let (widgets0, left0) = (corner_widgets(&h), outline_left(&h));
+    assert_eq!(widgets0.len(), 4, "a rounded rectangle shows four widgets");
+    assert!(left0.is_some(), "the shape's outline is drawn");
+    // Drag the shape 5 px to the right (20 screen px).
+    let p0 = at(&h, [16.0, 38.0]);
+    h.event(Event::PointerMoved(p0));
+    button(&mut h, p0, true);
+    h.step();
+    h.event(Event::PointerMoved(p0 + egui::vec2(20.0, 0.0)));
+    h.step();
+    h.step();
+    assert_eq!(active(&h), shape, "the drag moves the shape");
+    let d = at(&h, [5.0, 0.0]) - at(&h, [0.0, 0.0]);
+    let moved: Vec<Pos2> = widgets0.iter().map(|p| *p + d).collect();
+    assert_eq!(corner_widgets(&h), moved, "the widgets ride along with the shape");
+    assert_eq!(outline_left(&h), left0.map(|x| x + d.x), "so does its outline");
+    button(&mut h, p0 + egui::vec2(20.0, 0.0), false);
+    h.step();
+    h.step();
+    assert_eq!(corner_widgets(&h), moved, "and stay there once it lands");
+}
+
 #[test]
 fn the_outline_moves_in_lockstep_with_a_fast_drag() {
     let (app, _, b) = app();
