@@ -70,6 +70,11 @@ pub fn navigator_waits_for_gpu(app: &PhotocraftApp, idx: usize, ctx: &egui::Cont
     true
 }
 
+/// True while the Layer Style dialog's live preview changed within the last `ms` milliseconds.
+pub(super) fn style_settling(app: &PhotocraftApp, ms: f64) -> bool {
+    app.style_preview.is_some() && crate::gpu_canvas::now_ms() - app.style_preview_changed_ms < ms
+}
+
 pub fn navigator_texture(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize) -> Option<egui::TextureId> {
     if app.gpu.is_none() {
         return ensure_texture(app, ctx, idx, app.session.color.main_display).map(|(t, _)| t);
@@ -92,11 +97,12 @@ pub fn navigator_texture(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
     {
         return Some(t.id());
     }
-    // While an adjustment dialog's settings are changing, the navigator keeps its image and
-    // catches up once they settle (a thumbnail composite per change would cost more than the canvas).
+    // While an adjustment dialog's settings or a Layer Style dialog's style (its sliders, its Color
+    // Picker) are changing, the navigator keeps its image and catches up once they settle: a
+    // thumbnail composite of the whole document per change would cost more than the canvas.
     if let Some((r, _, _, t)) = &cached
         && r.ptr_eq(&snapshot)
-        && crate::adjust_preview::settling(app, NAVIGATOR_SETTLE_MS)
+        && (crate::adjust_preview::settling(app, NAVIGATOR_SETTLE_MS) || style_settling(app, NAVIGATOR_SETTLE_MS))
     {
         ctx.request_repaint_after(std::time::Duration::from_millis(NAVIGATOR_SETTLE_MS as u64));
         return Some(t.id());

@@ -570,6 +570,9 @@ pub struct PhotocraftApp {
     pub(crate) nudge_bundle: nudge_bundle::NudgeBundle,
     /// Live Layer Style dialog preview: (key over revision + style fields, preview or validation error).
     pub(crate) style_preview: Option<(u64, Result<std::sync::Arc<Document>, String>)>,
+    /// When `style_preview` last changed ([`crate::gpu_canvas::now_ms`]): the Navigator waits for
+    /// the style to settle rather than recompositing its thumbnail on every change.
+    pub(crate) style_preview_changed_ms: f64,
     pub(crate) solid_fill_preview: Option<solid_fill_ui::Preview>,
     /// Live Pattern Fill dialog preview (pattern_fill_ui).
     pub(crate) pattern_fill_preview: Option<pattern_fill_ui::Preview>,
