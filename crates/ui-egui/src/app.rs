@@ -156,7 +156,7 @@ impl PhotocraftApp {
             move_mods: Default::default(),
             nudge_bundle: Default::default(),
             style_preview: None,
-            style_preview_changed_ms: 0.0,
+            navigator_preview_seen: (0, f64::NEG_INFINITY),
             text_style_preview: None,
             solid_fill_preview: None,
             pattern_fill_preview: None,

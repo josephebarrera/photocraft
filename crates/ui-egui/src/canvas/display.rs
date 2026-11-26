@@ -198,7 +198,6 @@ pub(crate) fn display_doc(app: &mut PhotocraftApp, idx: usize) -> (std::sync::Ar
                 log::warn!("Layer Style preview: {error}");
             }
             app.style_preview = Some((key, shown));
-            app.style_preview_changed_ms = crate::gpu_canvas::now_ms();
         }
         if let Some((_, Ok(doc))) = &app.style_preview {
             return (doc.clone(), key);
