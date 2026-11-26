@@ -241,9 +241,17 @@ pub(super) fn row(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut Map<String
     } else if resp.drag_stopped() {
         ui.data_mut(|d| d.remove::<usize>(drag_key));
     }
+    // A double-click on the ramp itself (no marker under it): its first click already added a stop
+    // there, so the second opens that stop's Color Picker instead of adding a twin at the same spot.
+    let added_by_first_click = |p: egui::Pos2| -> Option<usize> {
+        if p.x < bar.left() || p.x > bar.right() {
+            return None;
+        }
+        stops.iter().enumerate().rev().find(|(_, s)| (x_of(s.0) - p.x).abs() <= 7.0).map(|(i, _)| i)
+    };
     if resp.double_clicked()
         && let Some(p) = resp.interact_pointer_pos()
-        && let Some(i) = hit(p)
+        && let Some(i) = hit(p).or_else(|| added_by_first_click(p))
     {
         ui.data_mut(|d| d.insert_temp(sel_key, i));
         f.insert(color_picker::REQUEST.into(), json!({"effect": effect, "field": KEY, "stop": i}));
@@ -385,6 +393,27 @@ mod tests {
         assert_eq!(stops_in(h.state(), parent).len(), 2);
     }
 
+    /// A double-click on the ramp adds one stop and opens its Color Picker: the second click must
+    /// not add a twin at the same spot (recolouring one twin leaves a hard cut in the gradient).
+    #[test]
+    fn double_click_on_the_ramp_adds_one_stop_and_opens_its_picker() {
+        let (mut app, parent) = dialog_app();
+        let effect = crate::layer_style::effects_of(&app.ui.dialogs[0].fields)[0]["id"].as_str().unwrap().to_string();
+        set_param(&mut app.ui.dialog_mut(parent).unwrap().fields, &effect, KEY, json!([[0.0, "#ff0000"], [1.0, "#0000ff"]]));
+        let mut h = harness(app, parent);
+        let (_, bar): (String, Rect) = h.ctx.data(|d| d.get_temp(bar_id())).expect("the ramp was drawn");
+        // On the coloured ramp itself, not on a marker.
+        let p = pos2(bar.center().x, bar.center().y);
+        for _ in 0..2 {
+            press(&mut h, p);
+            release(&mut h, p);
+        }
+        let stops = stops_in(h.state(), parent);
+        assert_eq!(stops.len(), 3, "one new stop, not a twin: {stops:?}");
+        let f = &h.state().ui.dialogs.iter().find(|d| d.id == parent).unwrap().fields;
+        assert_eq!(f.get(color_picker::REQUEST).and_then(|r| r["stop"].as_u64()), Some(1), "the picker opens for the new stop: {f:?}");
+    }
+
     /// A preset from the Gradients panel becomes the page's stops; the Delete button and the
     /// Location field work on the selected stop.
     #[test]
@@ -449,6 +478,28 @@ mod tests {
         from_to_to_stops(&mut p);
         assert_eq!(p["stops"].as_array().map(Vec::len), Some(3), "explicit stops win over From/To");
         assert!(p.get("from").is_none());
+    }
+
+    /// Adding a middle stop and recolouring it blends on both sides: the ramp reaches the stop's
+    /// colour from the left and leaves it to the right, with no hard cut at the stop.
+    #[test]
+    fn a_recoloured_middle_stop_blends_on_both_sides() {
+        let mut disp = json!({"stops": [[0.0, "#ff0000"], [1.0, "#0000ff"]], "opacityStops": []});
+        let fill = fill_of(&disp);
+        let added = cmds::apply_stop(&fill, &json!({"action": "add", "location": 0.504}), [0.0; 4], [1.0; 4]).unwrap();
+        let Fill::Gradient { stops, opacity_stops, .. } = &added else { panic!() };
+        disp[KEY] = stops_json(stops);
+        disp[OPACITY_KEY] = opacity_json(opacity_stops);
+        // The picker recolours stop 1.
+        let mut s = stops_of(disp.get(KEY)).unwrap();
+        assert_eq!(s.len(), 3, "{s:?}");
+        s[1].1 = Color::rgb(0.2, 0.7, 0.95);
+        disp[KEY] = stops_json(&s);
+        let fill = fill_of(&disp);
+        let ramp = gf::Ramp::new(&fill).unwrap();
+        let (left, at, right) = (ramp.sample(0.50), ramp.sample(0.504), ramp.sample(0.508));
+        let gap = |a: [f32; 4], b: [f32; 4]| (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f32::max);
+        assert!(gap(left, at) < 0.05 && gap(at, right) < 0.05, "hard cut at the stop: {left:?} {at:?} {right:?} stops {s:?}");
     }
 
     #[test]
