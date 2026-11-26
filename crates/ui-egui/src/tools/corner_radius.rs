@@ -202,6 +202,15 @@ fn targets(app: &PhotocraftApp) -> Vec<Target> {
     out
 }
 
+/// How far from where it is the canvas shows shape layer `layer`: the latest Move drag frame's
+/// offset while the layer moves with the drag (as Layer Edges, #2413), else nothing.
+fn shown_offset(app: &PhotocraftApp, layer: u64) -> (f64, f64) {
+    app.session
+        .active()
+        .and_then(|st| crate::move_ui::shown_layer_offset(app, st.doc.id, st.revision, photocraft_doc::LayerId(layer)))
+        .map_or((0.0, 0.0), |(dx, dy)| (f64::from(dx), f64::from(dy)))
+}
+
 fn zoom(app: &PhotocraftApp) -> f64 {
     f64::from(app.point_zoom().max(0.01))
 }
@@ -316,8 +325,11 @@ pub fn draw(app: &PhotocraftApp, painter: &egui::Painter, to_scr: &dyn Fn([f64; 
     for t in targets(app) {
         let now = drag.and_then(|d| d.targets.iter().position(|g| g.layer == t.layer).and_then(|i| d.now.get(i)));
         let radii = now.copied().unwrap_or(t.radii);
+        // During a Move drag the widgets ride along with the shape's pixels.
+        let (dx, dy) = shown_offset(app, t.layer);
+        let to_scr = |q: [f64; 2]| to_scr([q[0] + dx, q[1] + dy]);
         if now.is_some() {
-            crate::vector_ui::draw_outline(painter, &t.path(radii), to_scr, accent);
+            crate::vector_ui::draw_outline(painter, &t.path(radii), &to_scr, accent);
         }
         for i in 0..t.corners() {
             if let Some(w) = t.widget(radii, i, z) {

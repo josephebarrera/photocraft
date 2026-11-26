@@ -174,7 +174,19 @@ pub fn draw_overlay(app: &PhotocraftApp, painter: &egui::Painter, xf: &ViewXform
             let transforming_this_shape =
                 app.ui.transform.as_ref().is_some_and(|t| t.layer == l.id.0 && !t.selection && t.target.is_none() && t.path.is_none());
             if !transforming_this_shape {
-                draw_path(&sh.path, anchors);
+                // During a Move drag the outline follows the shape's pixels, as Layer Edges does.
+                match st.and_then(|s| crate::move_ui::shown_layer_offset(app, s.doc.id, s.revision, l.id)) {
+                    Some((dx, dy)) => {
+                        let moved = |q: [f64; 2]| to_scr([q[0] + f64::from(dx), q[1] + f64::from(dy)]);
+                        draw_outline(painter, &sh.path, &moved, accent);
+                        if anchors {
+                            for k in sh.path.subpaths.iter().flat_map(|s| &s.knots) {
+                                draw_anchor(painter, moved([k.anchor.x, k.anchor.y]), false, accent);
+                            }
+                        }
+                    }
+                    None => draw_path(&sh.path, anchors),
+                }
             }
         }
         // A targeted vector mask shows its path with any tool (#196).
