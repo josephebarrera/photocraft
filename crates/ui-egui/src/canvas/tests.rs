@@ -2230,32 +2230,40 @@ fn navigator_keeps_its_image_during_a_live_brush_stroke() {
 }
 
 #[test]
-fn navigator_waits_while_a_layer_style_preview_changes() {
-    // Each change in the Layer Style dialog (a slider, its Color Picker) is a new preview, and on
-    // the GPU canvas the navigator rebuilt its thumbnail from the whole document on the CPU for
-    // each one (about 70 ms a frame on a 3.4 MP banner). It waits for the style to settle instead,
-    // as it does for adjustment dialogs.
+fn navigator_waits_while_any_live_preview_changes() {
+    // Every live preview (the Layer Style dialog, a Layer Style or Text colour in the Color Picker,
+    // a text style) shows the canvas through its own preview document, and each change of it is a
+    // new preview key. On the GPU canvas the navigator rebuilt its thumbnail from the whole
+    // document on the CPU for each one (about 70 ms a frame on a 3.4 MP banner), so a Color Picker
+    // drag ran at 7-12 frames a second. It waits for the preview to settle instead, as it does for
+    // adjustment dialogs, whichever dialog the preview comes from.
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
     app.run("file.new", json!({"width": 200, "height": 80})).unwrap();
     app.run("layer.new.layer", json!({})).unwrap();
-    assert!(!style_settling(&app, 200.0), "no dialog, nothing to wait for");
+    let plain = display_doc(&mut app, 0).1;
+    assert!(!preview_settling(&mut app, plain, 200.0), "no preview, nothing to wait for");
     let id = crate::layer_style::open(&mut app, Some("colorOverlay")).expect("the dialog opens");
     let first = display_doc(&mut app, 0).1;
-    assert!(style_settling(&app, 200.0), "the preview just appeared");
-    app.style_preview_changed_ms -= 1000.0;
-    assert!(!style_settling(&app, 200.0), "settled: the navigator catches up");
+    assert_ne!(first, plain, "the dialog's preview has its own key");
+    assert!(preview_settling(&mut app, first, 200.0), "the preview just appeared");
+    app.navigator_preview_seen.1 -= 1000.0;
+    assert!(!preview_settling(&mut app, first, 200.0), "settled: the navigator catches up");
     // A new colour is a new preview, and the navigator waits again.
     app.ui.dialog_mut(id).unwrap().fields["effects"][0]["params"]["color"] = json!("#00ff00");
-    assert_ne!(display_doc(&mut app, 0).1, first, "a new preview");
-    assert!(style_settling(&app, 200.0));
-    // An unchanged style is no new preview: no waiting once it has settled.
-    app.style_preview_changed_ms -= 1000.0;
-    display_doc(&mut app, 0);
-    assert!(!style_settling(&app, 200.0));
-    // Closing the dialog ends the preview.
+    let second = display_doc(&mut app, 0).1;
+    assert_ne!(second, first, "a new preview");
+    assert!(preview_settling(&mut app, second, 200.0));
+    // The same preview, once settled, is no reason to wait.
+    app.navigator_preview_seen.1 -= 1000.0;
+    assert!(!preview_settling(&mut app, second, 200.0));
+    // Closing the dialog ends the preview: the plain document's key is a change too, so the
+    // navigator catches up once, 200 ms later.
     app.ui.dialogs.retain(|d| d.id != id);
-    display_doc(&mut app, 0);
-    assert!(!style_settling(&app, 200.0));
+    let after = display_doc(&mut app, 0).1;
+    assert_eq!(after, plain);
+    assert!(preview_settling(&mut app, after, 200.0));
+    app.navigator_preview_seen.1 -= 1000.0;
+    assert!(!preview_settling(&mut app, after, 200.0));
 }
 
 #[test]

@@ -70,9 +70,15 @@ pub fn navigator_waits_for_gpu(app: &PhotocraftApp, idx: usize, ctx: &egui::Cont
     true
 }
 
-/// True while the Layer Style dialog's live preview changed within the last `ms` milliseconds.
-pub(super) fn style_settling(app: &PhotocraftApp, ms: f64) -> bool {
-    app.style_preview.is_some() && crate::gpu_canvas::now_ms() - app.style_preview_changed_ms < ms
+/// True while the document's preview key changed within the last `ms` milliseconds. Every live
+/// preview (Layer Style, a Text or Layer Style colour in the Color Picker, a text style) shows the
+/// canvas through its own preview document and key, and each change of it is a new key.
+pub(super) fn preview_settling(app: &mut PhotocraftApp, key: u64, ms: f64) -> bool {
+    let now = crate::gpu_canvas::now_ms();
+    if app.navigator_preview_seen.0 != key {
+        app.navigator_preview_seen = (key, now);
+    }
+    now - app.navigator_preview_seen.1 < ms
 }
 
 pub fn navigator_texture(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize) -> Option<egui::TextureId> {
@@ -97,12 +103,14 @@ pub fn navigator_texture(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
     {
         return Some(t.id());
     }
-    // While an adjustment dialog's settings or a Layer Style dialog's style (its sliders, its Color
-    // Picker) are changing, the navigator keeps its image and catches up once they settle: a
-    // thumbnail composite of the whole document per change would cost more than the canvas.
+    // While an adjustment dialog's settings or any other live preview (a Layer Style dialog's
+    // sliders, a Color Picker drag) are changing, the navigator keeps its image and catches up
+    // once they settle: a thumbnail composite of the whole document per change would cost more
+    // than the canvas.
+    let previewing = preview_settling(app, preview_key, NAVIGATOR_SETTLE_MS);
     if let Some((r, _, _, t)) = &cached
         && r.ptr_eq(&snapshot)
-        && (crate::adjust_preview::settling(app, NAVIGATOR_SETTLE_MS) || style_settling(app, NAVIGATOR_SETTLE_MS))
+        && (crate::adjust_preview::settling(app, NAVIGATOR_SETTLE_MS) || previewing)
     {
         ctx.request_repaint_after(std::time::Duration::from_millis(NAVIGATOR_SETTLE_MS as u64));
         return Some(t.id());
