@@ -82,9 +82,9 @@ pub(crate) use gesture::constrained_polygon_point;
 pub use gesture::{commit_crop, commit_polygon, polygon_cancel_stale, polygon_replaces_selection, polygon_retract};
 pub(crate) use gesture::{finish_gesture, selection_mode};
 pub(crate) use navigator::NavigatorCache;
-#[cfg(test)]
-use navigator::navigator_waits_for_drag;
 pub use navigator::{NAVIGATOR_SIDE, navigator_gpu_view, navigator_texture, navigator_waits_for_gpu};
+#[cfg(test)]
+use navigator::{navigator_waits_for_drag, style_settling};
 #[cfg(test)]
 use paint::draw_tool_state;
 pub(crate) use paint::{clip_line, marching_ants_line_shapes, marching_ants_mapped};

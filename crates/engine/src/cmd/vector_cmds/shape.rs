@@ -200,6 +200,12 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
         }
     }
 
+    // A rounded rectangle whose outline is still the one its live parameters draw (not edited by
+    // hand) is redrawn from them after a stretch, below, so its corners stay round.
+    let rounded_rect = match sh.live.as_ref() {
+        Some(l @ LiveShape::Rect { radii, .. }) if radii.iter().any(|r| *r > 0.0) => same_outline(&vector::shapes::live_path(l), &sh.path),
+        _ => false,
+    };
     sh.path = sh.path.transform(a);
     let [m0, m1, m2, m3, tx, ty] = a.m;
     let axis_aligned = m1.abs() < 1e-12 && m2.abs() < 1e-12 && m0 > 0.0 && m3 > 0.0;
@@ -305,6 +311,19 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
         }
         _ => None,
     };
+    // Stretching a rounded rectangle keeps its corners round, as in Photoshop: the live radii
+    // above scale by the smaller axis, and the outline is redrawn from them. Stretching the path
+    // itself would turn each quarter circle into a quarter ellipse.
+    if rounded_rect
+        && axis_aligned
+        && (m0 - m3).abs() > 1e-12
+        && let Some(l @ LiveShape::Rect { .. }) = sh.live.as_ref()
+    {
+        let redrawn = vector::shapes::live_path(l);
+        if finite_path(&redrawn) {
+            sh.path = redrawn;
+        }
+    }
     // Keep the exact transformed outline. Remove live arrow parameters
     // when minimum-size constraints would alter its regenerated geometry.
     if let Some(LiveShape::ArrowLine { from, to, weight, start, end, width, length, .. }) = sh.live.as_ref()
@@ -324,6 +343,18 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
         }
     }
     sh.psd_raw = None;
+}
+
+/// Do `a` and `b` have the same components, knots and points (within floating-point noise, so an
+/// outline moved and moved back still matches)?
+fn same_outline(a: &Path, b: &Path) -> bool {
+    let near = |p: &Point, q: &Point| (p.x - q.x).abs() < 1e-6 && (p.y - q.y).abs() < 1e-6;
+    a.subpaths.len() == b.subpaths.len()
+        && a.subpaths.iter().zip(&b.subpaths).all(|(s, t)| {
+            s.closed == t.closed
+                && s.knots.len() == t.knots.len()
+                && s.knots.iter().zip(&t.knots).all(|(k, l)| near(&k.anchor, &l.anchor) && near(&k.in_ctrl, &l.in_ctrl) && near(&k.out_ctrl, &l.out_ctrl))
+        })
 }
 
 /// Is every anchor and control point of `path` a finite point?
@@ -710,6 +741,76 @@ pub(super) fn selection_to_shape(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     shape_create(s, &q)
+}
+
+#[cfg(test)]
+mod rounded_rect_stretch_tests {
+    use super::*;
+
+    fn bar() -> ShapeLayer {
+        let live = LiveShape::Rect { rect: [0.0, 0.0, 400.0, 100.0], radii: [50.0; 4] };
+        ShapeLayer { path: vector::shapes::live_path(&live), live: Some(live), ..ShapeLayer::default() }
+    }
+
+    fn stretch(sx: f64, sy: f64, tx: f64, ty: f64) -> Affine {
+        let mut a = Affine::translate(0.0, 0.0);
+        a.m = [sx, 0.0, 0.0, sy, tx, ty];
+        a
+    }
+
+    /// A pill made half as tall stays a pill with round ends (as in Photoshop and Canva): the
+    /// radius follows the smaller scale and the outline is redrawn, not squashed into ellipses.
+    #[test]
+    fn stretching_a_rounded_rectangle_keeps_its_corners_round() {
+        let mut sh = bar();
+        let a = stretch(1.0, 0.5, 10.0, 20.0);
+        let squashed = sh.path.transform(&a);
+        transform_shape(&mut sh, &a);
+        let expected = LiveShape::Rect { rect: [10.0, 20.0, 400.0, 50.0], radii: [25.0; 4] };
+        assert_eq!(sh.live, Some(expected.clone()), "still a live rectangle, radius halved");
+        assert!(same_outline(&sh.path, &vector::shapes::live_path(&expected)), "redrawn with round corners");
+        assert!(!same_outline(&sh.path, &squashed), "not the squashed outline");
+        // Taller again: the radius stays (the smaller scale is 1), the ends stay round.
+        transform_shape(&mut sh, &stretch(1.0, 3.0, 0.0, 0.0));
+        let taller = LiveShape::Rect { rect: [10.0, 60.0, 400.0, 150.0], radii: [25.0; 4] };
+        assert_eq!(sh.live, Some(taller.clone()));
+        assert!(same_outline(&sh.path, &vector::shapes::live_path(&taller)));
+    }
+
+    /// Through Free Transform (the Move tool's handles open the same box): a rounded rectangle
+    /// made a quarter as tall keeps round corners at a quarter of the radius.
+    #[test]
+    fn free_transform_keeps_a_rounded_rectangles_corners_round() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 600, "height": 400})).unwrap();
+        s.execute("shape.create", json!({"kind": "roundedRect", "rect": [100, 100, 400, 200], "radii": 100})).unwrap();
+        s.execute("edit.transform", json!({"scaleY": 25, "reference": "top"})).unwrap();
+        let st = s.active().unwrap();
+        let LayerContent::Shape(sh) = &st.doc.layer(st.active_layer.unwrap()).unwrap().content else { panic!("a shape layer") };
+        let Some(live @ LiveShape::Rect { rect, radii }) = &sh.live else { panic!("still a live rectangle: {:?}", sh.live) };
+        assert!((rect[3] - 50.0).abs() < 1e-6 && radii.iter().all(|r| (r - 25.0).abs() < 1e-6), "{rect:?} {radii:?}");
+        assert!(same_outline(&sh.path, &vector::shapes::live_path(live)), "round corners, not squashed ones");
+    }
+
+    /// An outline edited by hand no longer matches its live parameters: a stretch keeps stretching
+    /// it exactly rather than replacing the edit with a fresh rectangle. So does a uniform scale.
+    #[test]
+    fn an_edited_outline_and_a_uniform_scale_stretch_the_path_as_before() {
+        let mut sh = bar();
+        if let Some(k) = sh.path.subpaths.get_mut(0).and_then(|s| s.knots.get_mut(0)) {
+            k.anchor.x += 7.0;
+        }
+        let a = stretch(1.0, 0.5, 0.0, 0.0);
+        let expected = sh.path.transform(&a);
+        transform_shape(&mut sh, &a);
+        assert_eq!(sh.path, expected);
+
+        let mut sh = bar();
+        let a = stretch(2.0, 2.0, 0.0, 0.0);
+        let expected = sh.path.transform(&a);
+        transform_shape(&mut sh, &a);
+        assert_eq!(sh.path, expected);
+    }
 }
 
 #[cfg(test)]

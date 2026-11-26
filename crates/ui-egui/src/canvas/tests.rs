@@ -2230,6 +2230,35 @@ fn navigator_keeps_its_image_during_a_live_brush_stroke() {
 }
 
 #[test]
+fn navigator_waits_while_a_layer_style_preview_changes() {
+    // Each change in the Layer Style dialog (a slider, its Color Picker) is a new preview, and on
+    // the GPU canvas the navigator rebuilt its thumbnail from the whole document on the CPU for
+    // each one (about 70 ms a frame on a 3.4 MP banner). It waits for the style to settle instead,
+    // as it does for adjustment dialogs.
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+    app.run("file.new", json!({"width": 200, "height": 80})).unwrap();
+    app.run("layer.new.layer", json!({})).unwrap();
+    assert!(!style_settling(&app, 200.0), "no dialog, nothing to wait for");
+    let id = crate::layer_style::open(&mut app, Some("colorOverlay")).expect("the dialog opens");
+    let first = display_doc(&mut app, 0).1;
+    assert!(style_settling(&app, 200.0), "the preview just appeared");
+    app.style_preview_changed_ms -= 1000.0;
+    assert!(!style_settling(&app, 200.0), "settled: the navigator catches up");
+    // A new colour is a new preview, and the navigator waits again.
+    app.ui.dialog_mut(id).unwrap().fields["effects"][0]["params"]["color"] = json!("#00ff00");
+    assert_ne!(display_doc(&mut app, 0).1, first, "a new preview");
+    assert!(style_settling(&app, 200.0));
+    // An unchanged style is no new preview: no waiting once it has settled.
+    app.style_preview_changed_ms -= 1000.0;
+    display_doc(&mut app, 0);
+    assert!(!style_settling(&app, 200.0));
+    // Closing the dialog ends the preview.
+    app.ui.dialogs.retain(|d| d.id != id);
+    display_doc(&mut app, 0);
+    assert!(!style_settling(&app, 200.0));
+}
+
+#[test]
 fn smoothed_stroke_shows_its_catch_up_tail_while_drawing() {
     // #73: with smoothing the brush lags behind the pointer and catches up at the end; the
     // preview draws that tail live, so no frame after release is missing the end.
