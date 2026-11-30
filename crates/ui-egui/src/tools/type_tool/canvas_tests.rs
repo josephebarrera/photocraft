@@ -1293,6 +1293,39 @@ fn temporary_type_transform_visibility_and_cursors() {
     assert!(crate::type_transform::visible(h.state(), sticky));
 }
 
+/// Selected letters are outlined over the highlight (white halo, black line), so type whose
+/// colour matches what is behind it (white on a light canvas) stays readable while selected; an
+/// empty selection draws no outlines.
+#[test]
+fn selected_type_is_outlined_over_the_highlight() {
+    let outlines = |h: &egui_kittest::Harness<'_, PhotocraftApp>| {
+        h.output()
+            .shapes
+            .iter()
+            .filter(|c| {
+                matches!(&c.shape, egui::Shape::Path(p)
+                    if p.closed && p.fill == egui::Color32::TRANSPARENT && p.stroke.color == egui::epaint::ColorMode::Solid(egui::Color32::BLACK) && p.points.len() > 3)
+            })
+            .count()
+    };
+    // White type on a white canvas, Latin only (the shared fixture's CJK needs fonts a bare
+    // test machine may lack).
+    let mut app = new_app();
+    app.run("type.create", json!({"text": "Hello world", "size": 32, "x": 300, "y": 420, "color": "#ffffff"})).unwrap();
+    super::edit_active(&mut app).unwrap();
+    let mut h = harness(1.0, app);
+    if let Some(ed) = h.state_mut().ui.text_edit.as_mut() {
+        (ed.anchor, ed.caret) = (2, 2);
+    }
+    h.run();
+    assert_eq!(outlines(&h), 0, "no selection, no outlines");
+    if let Some(ed) = h.state_mut().ui.text_edit.as_mut() {
+        (ed.anchor, ed.caret) = (0, 5);
+    }
+    h.run();
+    assert!(outlines(&h) >= 5, "each selected letter is outlined (holes too): {}", outlines(&h));
+}
+
 #[test]
 fn type_selection_highlight_visible_with_command_held() {
     let (app, _id) = transform_app(false, false, Affine::IDENTITY);

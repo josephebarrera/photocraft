@@ -136,6 +136,7 @@ pub fn draw_overlay(app: &mut PhotocraftApp, painter: &egui::Painter, xf: &ViewX
                 painter.add(egui::Shape::convex_polygon(vec![scr(x0, top), scr(x1, top), scr(x1, bot), scr(x0, bot)], fill, Stroke::NONE));
             }
         }
+        draw_selected_glyphs(painter, xf, &l, &aff, bend.as_ref(), a..b);
     } else {
         // Blinking caret (Photoshop's ~0.53 s rhythm), solid while dragging or immediately after interaction.
         let time = painter.ctx().input(|i| i.time);
@@ -146,6 +147,78 @@ pub fn draw_overlay(app: &mut PhotocraftApp, painter: &egui::Painter, xf: &ViewX
             for stroke in CARET_STROKES {
                 painter.line_segment([scr(x, top), scr(x, bot)], stroke);
             }
+        }
+    }
+}
+
+/// The outlines of the selected glyphs, over the selection highlight: in the caret's strokes, a
+/// white halo and a black line inside it, so selected letters read on any background. Under the
+/// translucent highlight alone, type whose colour is close to what is behind it (white type on a
+/// white or cream canvas) vanished: both turned the same light blue.
+fn draw_selected_glyphs(
+    painter: &egui::Painter,
+    xf: &ViewXform,
+    l: &photocraft_text::TextLayout,
+    aff: &photocraft_geom::Affine,
+    bend: Option<&photocraft_text::warp::Warp>,
+    selected: std::ops::Range<usize>,
+) {
+    use photocraft_text::render::PathEl;
+    let to = |p: &[f64; 2]| xf.to_screen(p[0] as f32, p[1] as f32);
+    let mut rings: Vec<Vec<Pos2>> = Vec::new();
+    for g in photocraft_text::render::glyph_outlines(l, aff, bend) {
+        let Some(r) = l.glyph_ranges.get(g.glyph_index) else { continue };
+        if r.start < selected.start || r.end > selected.end || r.is_empty() {
+            continue;
+        }
+        // Flatten into closed rings: curves sampled finely enough for on-screen glyph sizes.
+        let (mut ring, mut last) = (Vec::new(), [0.0, 0.0]);
+        for el in &g.elements {
+            match el {
+                PathEl::MoveTo(p) => {
+                    if ring.len() > 1 {
+                        rings.push(std::mem::take(&mut ring));
+                    }
+                    ring = vec![to(p)];
+                    last = *p;
+                }
+                PathEl::LineTo(p) => {
+                    ring.push(to(p));
+                    last = *p;
+                }
+                PathEl::QuadTo(c, p) => {
+                    for i in 1..=6 {
+                        let t = f64::from(i) / 6.0;
+                        let u = 1.0 - t;
+                        let at = |k: usize| u * u * last[k] + 2.0 * u * t * c[k] + t * t * p[k];
+                        ring.push(to(&[at(0), at(1)]));
+                    }
+                    last = *p;
+                }
+                PathEl::CurveTo(c0, c1, p) => {
+                    for i in 1..=8 {
+                        let t = f64::from(i) / 8.0;
+                        let u = 1.0 - t;
+                        let at = |k: usize| u * u * u * last[k] + 3.0 * u * u * t * c0[k] + 3.0 * u * t * t * c1[k] + t * t * t * p[k];
+                        ring.push(to(&[at(0), at(1)]));
+                    }
+                    last = *p;
+                }
+                PathEl::Close => {
+                    if ring.len() > 1 {
+                        rings.push(std::mem::take(&mut ring));
+                    }
+                }
+            }
+        }
+        if ring.len() > 1 {
+            rings.push(ring);
+        }
+    }
+    // Every halo first, then every line, so one glyph's halo never covers its neighbour's line.
+    for stroke in CARET_STROKES {
+        for ring in &rings {
+            painter.add(egui::Shape::closed_line(ring.clone(), stroke));
         }
     }
 }
